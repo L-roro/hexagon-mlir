@@ -29,6 +29,7 @@
 #include "UserDMADescriptors.h"
 #include "UserDMAInstructions.h"
 #include "UserDMARegisters.h"
+#include "qurt_thread.h"
 #include <cassert>
 
 namespace hexagon {
@@ -99,6 +100,10 @@ private:
   void *tailDMADesc = nullptr; // Tracks the tail DMA descriptor
 
   RingBuffer<DMADesc2D> *dmaQueue = nullptr; // Storage for all DMA descriptors
+
+  // The thread whose DMA engine this instance drives. DMA instructions act on
+  // the calling thread's engine, so only this thread may stop it.
+  qurt_thread_t ownerThread;
 };
 
 } // namespace userdma

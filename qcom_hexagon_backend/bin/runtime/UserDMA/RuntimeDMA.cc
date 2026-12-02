@@ -26,6 +26,7 @@
 #include "HexagonCommon.h"
 #include "UserDMA.h"
 #include "qurt.h"
+#include <atomic>
 
 namespace hexagon {
 namespace userdma {
@@ -37,27 +38,47 @@ namespace userdma {
 // descriptor chain and ring buffer are updated without locking), and the
 // runtime executes dispatches concurrently on several threads. DMA tokens are
 // therefore only valid on the thread that issued them.
-static void destroyDMA(void *dma) { delete static_cast<UserDMA *>(dma); }
+//
+// The instances are kept in a list owned by this module
+// An instance stays until the module is unloaded; a later thread with the
+// same id reuses it.
+namespace {
+struct ThreadDMA {
+  explicit ThreadDMA(qurt_thread_t tid) : tid(tid) {}
+  const qurt_thread_t tid;
+  ThreadDMA *next = nullptr;
+  UserDMA dma{MAX_NUM_DMA_DESCRIPTORS};
+};
 
-static int getDMAKey() {
-  static int key = [] {
-    int k;
-    CHECK(qurt_tls_create_key(&k, destroyDMA) == QURT_EOK,
-          "UserDMA: no free TLS key");
-    return k;
-  }();
-  return key;
+// Constant-initialized; only ever prepended to while the module is loaded.
+std::atomic<ThreadDMA *> threadDMAs{nullptr};
+
+// Module unload: no thread may use DMA through this module any more.
+__attribute__((destructor)) void releaseDMAs() {
+  ThreadDMA *t = threadDMAs.exchange(nullptr, std::memory_order_acquire);
+  while (t) {
+    ThreadDMA *next = t->next;
+    delete t;
+    t = next;
+  }
 }
+} // namespace
 
 static UserDMA *getDMA() {
-  int key = getDMAKey();
-  UserDMA *dma = static_cast<UserDMA *>(qurt_tls_get_specific(key));
-  if (!dma) {
-    dma = new UserDMA(hexagon::userdma::MAX_NUM_DMA_DESCRIPTORS);
-    CHECK(qurt_tls_set_specific(key, dma) == QURT_EOK,
-          "UserDMA: failed to store the per-thread instance");
-  }
-  return dma;
+  qurt_thread_t self = qurt_thread_get_id();
+  ThreadDMA *head = threadDMAs.load(std::memory_order_acquire);
+  //  no need for atomic traversal: list is only ever pre-pended
+  for (ThreadDMA *t = head; t; t = t->next)
+    if (t->tid == self)
+      return &t->dma;
+  // Only this thread adds an entry for `self`, so it cannot have appeared
+  // since the lookup.
+  ThreadDMA *t = new ThreadDMA(self);
+  t->next = head;
+  while (!threadDMAs.compare_exchange_weak(
+      t->next, t, std::memory_order_release, std::memory_order_acquire))
+    ;// on failure, t->next is reloaded with the current head
+  return &t->dma;
 }
 
 /*!

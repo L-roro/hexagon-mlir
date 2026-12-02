@@ -198,7 +198,7 @@ void UserDMA::wait(uint32_t token) {
     ; // keep looping till DMA transfer is in progress
 }
 
-UserDMA::UserDMA(int fifoLen) {
+UserDMA::UserDMA(int fifoLen) : ownerThread(qurt_thread_get_id()) {
   // reset DMA engine
   unsigned int status = init();
   assert(status == DM0_STATUS_IDLE);
@@ -207,7 +207,10 @@ UserDMA::UserDMA(int fifoLen) {
 }
 
 UserDMA::~UserDMA() {
-  init(); // stop DMA engine
+  // Stop the DMA engine. When destroyed from another thread (module unload),
+  // `init` would pause the calling thread's engine instead, so skip it.
+  if (qurt_thread_get_id() == ownerThread)
+    init();
   delete dmaQueue;
 }
 } // namespace userdma
