@@ -38,12 +38,21 @@ static int getVTCMDebugLevel() {
   return level;
 }
 
-// Debug logging wrapper
-template <typename... Args> void vtcmDebugLog(int minLevel, Args &&...args) {
-  if (getVTCMDebugLevel() >= minLevel) {
-    (std::cout << ... << std::forward<Args>(args)) << std::endl;
-  }
+template <typename... Args> void vtcmDebugPrint(Args &&...args) {
+  (std::cout << ... << std::forward<Args>(args)) << std::endl;
 }
+} // namespace
+
+// Debug logging. A macro so that the level is checked before the arguments
+// are evaluated: they format strings (fmtKB, fmtPct, ...) and must cost
+// nothing on the Allocate/Free hot path when VTCM_DEBUG is off.
+#define VTCM_DEBUG_LOG(minLevel, ...)                                          \
+  do {                                                                         \
+    if (getVTCMDebugLevel() >= (minLevel))                                     \
+      vtcmDebugPrint(__VA_ARGS__);                                             \
+  } while (0)
+
+namespace {
 
 // Size formatting helpers
 const char *fmtKB(size_t bytes) {
@@ -239,8 +248,8 @@ VtcmPool::VtcmPool() {
 
   vtcmAllocatedPtr_ = vtcmData_;
 
-  vtcmDebugLog(1, "[VTCM] Init: device=", fmtMB(vtcmDeviceSize_),
-               " allocated=", fmtMB(vtcmAllocatedSize_));
+  VTCM_DEBUG_LOG(1, "[VTCM] Init: device=", fmtMB(vtcmDeviceSize_),
+                 " allocated=", fmtMB(vtcmAllocatedSize_));
 
   HEXAGON_PRINT(HIGH,
                 "[hexagon-mlir runtime] VTCM: device=%u bytes, available=%u "
@@ -274,7 +283,7 @@ VtcmPool::~VtcmPool() {
     printMemoryMap(allocations_, free_, vtcmAllocatedPtr_, vtcmAllocatedSize_);
   }
 
-  vtcmDebugLog(1, "[VTCM] Cleanup: released ", fmtMB(vtcmAllocatedSize_));
+  VTCM_DEBUG_LOG(1, "[VTCM] Cleanup: released ", fmtMB(vtcmAllocatedSize_));
 
   HEXAGON_SAFE_CALL(HAP_compute_res_release(contextId_));
 }
@@ -282,7 +291,7 @@ VtcmPool::~VtcmPool() {
 void *VtcmPool::Allocate(size_t nbytes) {
   // Edge case: zero-size allocation
   if (nbytes == 0) {
-    vtcmDebugLog(1, "[VTCM] WARNING: Zero-size allocation requested");
+    VTCM_DEBUG_LOG(1, "[VTCM] WARNING: Zero-size allocation requested");
     return nullptr;
   }
 
@@ -297,8 +306,8 @@ void *VtcmPool::Allocate(size_t nbytes) {
     return nullptr;
   }
 
-  vtcmDebugLog(2, "[VTCM] Alloc request: ", fmtKB(original_nbytes),
-               " → aligned: ", fmtKB(nbytes));
+  VTCM_DEBUG_LOG(2, "[VTCM] Alloc request: ", fmtKB(original_nbytes),
+                 " → aligned: ", fmtKB(nbytes));
 
   char *ptr = nullptr;
 
@@ -306,9 +315,9 @@ void *VtcmPool::Allocate(size_t nbytes) {
   if (nbytes < kLargeThreshold) {
     ptr = tryAllocateFromEnd(nbytes);
     if (ptr != nullptr) {
-      vtcmDebugLog(2, "[VTCM]   Allocated from end of last block");
+      VTCM_DEBUG_LOG(2, "[VTCM]   Allocated from end of last block");
     } else {
-      vtcmDebugLog(2, "[VTCM]   End allocation failed, using best-fit");
+      VTCM_DEBUG_LOG(2, "[VTCM]   End allocation failed, using best-fit");
     }
   }
 
@@ -393,12 +402,16 @@ void VtcmPool::handleAllocationFailure(size_t nbytes) {
 
 // Log successful allocation
 void VtcmPool::logAllocationSuccess(char *ptr, size_t nbytes) {
+  if (getVTCMDebugLevel() < 1)
+    return;
+
   size_t totalAllocated = calcTotalAllocated(allocations_);
   size_t offset = ptr - static_cast<char *>(vtcmAllocatedPtr_);
 
-  vtcmDebugLog(1, "[VTCM] Alloc: ", fmtKB(nbytes), " @ 0x", std::hex, offset,
-               std::dec, " | used=", fmtPct(totalAllocated, vtcmAllocatedSize_),
-               " allocs=", allocations_.size(), " free_blocks=", free_.size());
+  VTCM_DEBUG_LOG(
+      1, "[VTCM] Alloc: ", fmtKB(nbytes), " @ 0x", std::hex, offset, std::dec,
+      " | used=", fmtPct(totalAllocated, vtcmAllocatedSize_),
+      " allocs=", allocations_.size(), " free_blocks=", free_.size());
 
   printMemoryMap(allocations_, free_, vtcmAllocatedPtr_, vtcmAllocatedSize_);
 }
@@ -406,21 +419,21 @@ void VtcmPool::logAllocationSuccess(char *ptr, size_t nbytes) {
 void VtcmPool::Free(void *ptr, size_t nbytes) {
   // Edge case: null pointer
   if (ptr == nullptr) {
-    vtcmDebugLog(1, "[VTCM] WARNING: Attempted to free null pointer");
+    VTCM_DEBUG_LOG(1, "[VTCM] WARNING: Attempted to free null pointer");
     return;
   }
 
   // Edge case: zero size
   if (nbytes == 0) {
-    vtcmDebugLog(1, "[VTCM] WARNING: Attempted to free zero-size allocation");
+    VTCM_DEBUG_LOG(1, "[VTCM] WARNING: Attempted to free zero-size allocation");
     return;
   }
 
   size_t original_nbytes = nbytes;
   nbytes = alignSize(nbytes);
 
-  vtcmDebugLog(2, "[VTCM] Free request: ", fmtKB(original_nbytes),
-               " → aligned: ", fmtKB(nbytes));
+  VTCM_DEBUG_LOG(2, "[VTCM] Free request: ", fmtKB(original_nbytes),
+                 " → aligned: ", fmtKB(nbytes));
 
   // Validate and remove from allocations
   char *ptrToFree = static_cast<char *>(ptr);
@@ -489,10 +502,13 @@ size_t VtcmPool::coalesceAndAddToFreeList(char *ptr, size_t nbytes) {
 
 // Log successful free operation
 void VtcmPool::logFreeSuccess(char *ptr, size_t nbytes, size_t numCoalesced) {
+  if (getVTCMDebugLevel() < 1)
+    return;
+
   size_t offset = ptr - static_cast<char *>(vtcmAllocatedPtr_);
 
-  vtcmDebugLog(1, "[VTCM] Free: ", fmtKB(nbytes), " @ 0x", std::hex, offset,
-               std::dec, " | coalesced ", numCoalesced, " blocks");
+  VTCM_DEBUG_LOG(1, "[VTCM] Free: ", fmtKB(nbytes), " @ 0x", std::hex, offset,
+                 std::dec, " | coalesced ", numCoalesced, " blocks");
 
   printMemoryMap(allocations_, free_, vtcmAllocatedPtr_, vtcmAllocatedSize_);
 }
