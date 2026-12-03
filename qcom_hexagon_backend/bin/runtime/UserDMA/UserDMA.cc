@@ -102,8 +102,10 @@ uint32_t UserDMA::copy2D(void *src, AddrSpace srcAS, void *dst, AddrSpace dstAS,
   // helpers, which corrupts the transfer (e.g. only the first row lands at the
   // right address). Fall back to issuing one 1D transfer per row, computing the
   // per-row addresses in full-width host arithmetic so no 16-bit field is used.
-  // Each row is waited on before issuing the next so the descriptor ring never
-  // fills, at the cost of serializing the copy.
+  // The rows are linked into the descriptor chain without waiting for any of
+  // them; the engine completes the chain in order, so the last row's token
+  // stands for the whole copy. If the ring is full, `RingBuffer::alloc` blocks
+  // until its oldest transfer is done.
   constexpr uint32_t kDesc2DFieldMax = 0xFFFF;
   if (width > kDesc2DFieldMax || height > kDesc2DFieldMax ||
       srcStride > kDesc2DFieldMax || dstStride > kDesc2DFieldMax) {
@@ -119,8 +121,6 @@ uint32_t UserDMA::copy2D(void *src, AddrSpace srcAS, void *dst, AddrSpace dstAS,
         *status = rowStatus;
         return 0;
       }
-      if (row != height - 1)
-        wait(token);
     }
     *status = DMASuccess;
     return token;
