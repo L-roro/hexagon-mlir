@@ -42,7 +42,7 @@ module {
   }
 }
 // CHECK-LABEL: @static_size
-// ON-3: hexagonmem.alloc() : memref<128x1024xf32, 1>
+// ON-COUNT-3: hexagonmem.alloc() {{.*}}alignment = 64{{[^0-9].*}} : memref<128x1024xf32, 1>
 //
 // CHECK: scf.for %arg3 = %c0 to %c2048 step %c128
 // ON-3:    hexagonmem.copy {{.*}}, {{.*}} : memref<128x1024xf32, strided<[1024,1], offset: ?>> to memref<128x1024xf32, 1>

@@ -61,8 +61,8 @@ struct AllocConverter : public OpRewritePattern<memref::AllocOp> {
     Type type = op.getType();
     if (!isSafe(type) || getMemorySpace(type) != VTCM_ADDRESS_SPACE)
       return failure();
-    rewriter.replaceOpWithNewOp<hexagonmem::AllocOp>(op, type,
-                                                     op.getDynamicSizes());
+    rewriter.replaceOpWithNewOp<hexagonmem::AllocOp>(
+        op, type, op.getDynamicSizes(), op.getAlignmentAttr());
     return success();
   }
 };
