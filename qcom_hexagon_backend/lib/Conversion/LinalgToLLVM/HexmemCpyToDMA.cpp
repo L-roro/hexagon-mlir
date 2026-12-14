@@ -60,43 +60,7 @@ template <typename CopyOpTy> static bool isValidCandidate(CopyOpTy op) {
   assert(sourceMemRefType && targetMemRefType &&
          "Expected Memref type as source and target to copy op");
 
-  // Skip lowering for non-static
-  if (!sourceMemRefType.hasStaticShape() || !targetMemRefType.hasStaticShape())
-    return false;
-
-  int sourceMemSpace, targetMemSpace;
-  // Unknown memory space - don't lower
-  if (!isMemorySpaceIntTypeOrDefault(sourceMemRefType, sourceMemSpace) ||
-      !isMemorySpaceIntTypeOrDefault(targetMemRefType, targetMemSpace))
-    return false;
-
-  if (targetMemSpace == sourceMemSpace)
-    return false;
-
-  // If any of source/target is not (multiDim-strided or contiguous), don't
-  // lower
-  auto isContiguousOrMultiDimMemrefType = [&](MemRefType type) {
-    int64_t stride, width;
-    return isContiguousMemrefType(type) ||
-           isStridedMultiDimMemrefType(type, stride, width);
-  };
-
-  if (!isContiguousOrMultiDimMemrefType(sourceMemRefType) ||
-      !isContiguousOrMultiDimMemrefType(targetMemRefType))
-    return false;
-
-  // Skip DMA conversion for strided multi-dim memrefs unless
-  //  transferring DDR->VTCM (source) or VTCM->DDR (target)
-  int64_t stride, width;
-  if ((isStridedMultiDimMemrefType(sourceMemRefType, stride, width) &&
-       !(sourceMemSpace == DEFAULT_DDR_ADDRESS_SPACE &&
-         targetMemSpace == VTCM_ADDRESS_SPACE)) ||
-      (isStridedMultiDimMemrefType(targetMemRefType, stride, width) &&
-       !(targetMemSpace == DEFAULT_DDR_ADDRESS_SPACE &&
-         sourceMemSpace == VTCM_ADDRESS_SPACE)))
-    return false;
-
-  return true;
+  return canLowerCopyToDMA(sourceMemRefType, targetMemRefType);
 }
 
 template <typename CopyOpTy>

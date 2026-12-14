@@ -77,6 +77,46 @@ bool isStridedMultiDimMemrefType(mlir::MemRefType memRefType, int64_t &stride,
   return false;
 }
 
+bool canLowerCopyToDMA(MemRefType sourceMemRefType, MemRefType targetMemRefType) {
+  // Skip lowering for non-static
+  if (!sourceMemRefType.hasStaticShape() || !targetMemRefType.hasStaticShape())
+    return false;
+
+  int sourceMemSpace, targetMemSpace;
+  // Unknown memory space - don't lower
+  if (!isMemorySpaceIntTypeOrDefault(sourceMemRefType, sourceMemSpace) ||
+      !isMemorySpaceIntTypeOrDefault(targetMemRefType, targetMemSpace))
+    return false;
+
+  if (targetMemSpace == sourceMemSpace)
+    return false;
+
+  // If any of source/target is not (multiDim-strided or contiguous), don't
+  // lower
+  auto isContiguousOrMultiDimMemrefType = [&](MemRefType type) {
+    int64_t stride, width;
+    return isContiguousMemrefType(type) ||
+           isStridedMultiDimMemrefType(type, stride, width);
+  };
+
+  if (!isContiguousOrMultiDimMemrefType(sourceMemRefType) ||
+      !isContiguousOrMultiDimMemrefType(targetMemRefType))
+    return false;
+
+  // Skip DMA conversion for strided multi-dim memrefs unless
+  //  transferring DDR->VTCM (source) or VTCM->DDR (target)
+  int64_t stride, width;
+  if ((isStridedMultiDimMemrefType(sourceMemRefType, stride, width) &&
+       !(sourceMemSpace == DEFAULT_DDR_ADDRESS_SPACE &&
+         targetMemSpace == VTCM_ADDRESS_SPACE)) ||
+      (isStridedMultiDimMemrefType(targetMemRefType, stride, width) &&
+       !(targetMemSpace == DEFAULT_DDR_ADDRESS_SPACE &&
+         sourceMemSpace == VTCM_ADDRESS_SPACE)))
+    return false;
+
+  return true;
+}
+
 void addTypeConversions(MLIRContext *context,
                         LLVMTypeConverter &typeConverter) {
   // crouton to llvm ptr

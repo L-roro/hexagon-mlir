@@ -40,6 +40,9 @@ bool isContiguousMemrefType(MemRefType type);
 bool isStridedMultiDimMemrefType(mlir::MemRefType memRefType, int64_t &stride,
                                  int64_t &width);
 
+/// Whether HexmemCpyToDMA can express a copy between these views.
+bool canLowerCopyToDMA(MemRefType source, MemRefType target);
+
 // LLVM ptr type conversion to support llvm hexagon backend.
 void addTypeConversions(MLIRContext *context, LLVMTypeConverter &typeConverter);
 

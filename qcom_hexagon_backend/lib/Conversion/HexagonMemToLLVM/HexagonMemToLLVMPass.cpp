@@ -486,6 +486,13 @@ public:
 
       if (!hexagon::isContiguousMemrefType(srcMemrefType) ||
           !hexagon::isContiguousMemrefType(tgtMemrefType)) {
+        if (sourceIsVTCM != targetIsVTCM) {
+          auto func = op->getParentOfType<FunctionOpInterface>();
+          op.emitWarning() << "staging copy in "
+                           << (func ? func.getName() : "<unknown function>")
+                           << " from " << srcMemrefType << " to " << tgtMemrefType
+                           << " falls back to scalar memrefCopy on the DSP";
+        }
         return lowerToMemCopyFunctionCall(op, adaptor, rewriter);
       }
 
